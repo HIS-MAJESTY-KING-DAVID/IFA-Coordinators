@@ -84,7 +84,11 @@ deletion is required. Future months can still be prepared before January.
 Joined services, youth Sundays, and unassigned or not-yet-completed meetings
 do not increment coordinator counts. Star credits are unchanged by rollover.
 Historical names use existing lead-log snapshots when available, otherwise the
-current roster name. The public board only shows the current and next month.
+current roster name. Legacy databases without the optional lead_logs table use
+roster names; archives do not require creating that table. If the archive read
+is unavailable, the dashboard loads current/future boards separately and shows
+an archive warning rather than reporting an empty history. The public board
+only shows the current and next month.
 
 Run rollover tests from the repository root:
 

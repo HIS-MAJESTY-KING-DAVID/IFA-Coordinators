@@ -198,6 +198,14 @@ app.post('/api/boards/history', adminAuth, async (req, res) => {
     }
 });
 
+app.post('/api/boards/active', adminAuth, async (req, res) => {
+    try {
+        res.json(await readBoards(supabase, { activeOnly: true }));
+    } catch (err) {
+        res.status(500).json({ error: 'Failed to read active boards' });
+    }
+});
+
 app.post('/api/boards', adminAuth, async (req, res) => {
     try {
         const { boards } = req.body;

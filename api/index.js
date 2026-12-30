@@ -114,6 +114,22 @@ app.post('/api/boards/history', async (req, res) => {
     }
 });
 
+app.post('/api/boards/active', async (req, res) => {
+    const { password } = req.body;
+    const hash = process.env.ADMIN_PASSWORD_HASH;
+    const defaultPw = process.env.DEFAULT_ADMIN_PASSWORD || 'KDave237';
+    const authorized = hash ? (password && bcrypt.compareSync(password, hash)) : (password === defaultPw);
+    if (!authorized) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    try {
+        if (!useSupabase) throw new Error('Database not configured');
+        res.json(await readBoards(await getSupabase(), { activeOnly: true }));
+    } catch (err) {
+        res.status(503).json({ error: 'Failed to read active boards' });
+    }
+});
+
 app.post('/api/boards', async (req, res) => {
     const { password, boards } = req.body;
     const hash = process.env.ADMIN_PASSWORD_HASH;

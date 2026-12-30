@@ -89,9 +89,15 @@ test('deployed Express API serves a protected archive and rejects archived write
         {id:'next',month_start:nextMonth(current)+'-01'}
     ], assignments: [], coordinators: coords, lead_logs: [] };
     let writeAttempts = 0;
+    let leadLogsError = null;
     const storage = createServer((req,res)=>{
         if (req.method !== 'GET') { writeAttempts++; res.writeHead(500); res.end(); return; }
         const table = new URL(req.url,'http://localhost').pathname.split('/').pop();
+        if (table === 'lead_logs' && leadLogsError) {
+            res.writeHead(leadLogsError.status,{'Content-Type':'application/json'});
+            res.end(JSON.stringify({code:leadLogsError.code,message:'fixture snapshot error'}));
+            return;
+        }
         const data = db[table];
         if (!data) { res.writeHead(404); res.end(); return; }
         res.writeHead(200,{'Content-Type':'application/json'});
@@ -120,6 +126,18 @@ test('deployed Express API serves a protected archive and rejects archived write
         assert.equal(hist.status,200);
         assert.deepEqual((await hist.json()).map(b=>b.month),[past,current,nextMonth(current)]);
         assert.equal((await post('/api/boards',{password:'fixture-password',boards:[{month:past,assignments:[]}]})).status,409);
+        // Production legacy schema lacks lead_logs; this optional table cannot break history.
+        leadLogsError = { status:404, code:'PGRST205' };
+        const legacy = await post('/api/boards/history',{password:'fixture-password'});
+        assert.equal(legacy.status,200);
+        assert.deepEqual((await legacy.json()).map(b=>b.month),[past,current,nextMonth(current)]);
+        // Other archive failures are reported; the independent active route stays available.
+        leadLogsError = { status:500, code:'XX000' };
+        assert.equal((await post('/api/boards/history',{password:'fixture-password'})).status,503);
+        const active = await post('/api/boards/active',{password:'fixture-password'});
+        assert.equal(active.status,200);
+        assert.deepEqual((await active.json()).map(b=>b.month),[current,nextMonth(current)]);
+        assert.equal((await post('/api/boards/active',{password:'wrong'})).status,401);
         assert.equal(writeAttempts,0);
     } finally {
         if(appServer) { appServer.closeAllConnections(); await new Promise(r=>appServer.close(r)); }

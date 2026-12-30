@@ -42,6 +42,8 @@ const AdminDashboard: React.FC = () => {
     const [autoDone, setAutoDone] = useState<boolean>(false);
     const [showPast, setShowPast] = useState<boolean>(false);
     const [apiError, setApiError] = useState<string | null>(null);
+    const [historyError, setHistoryError] = useState<string | null>(null);
+    const [boardsLoaded, setBoardsLoaded] = useState(false);
     const [health, setHealth] = useState<{ db_configured?: boolean; env?: string } | null>(null);
 
     useEffect(() => {
@@ -51,15 +53,20 @@ const AdminDashboard: React.FC = () => {
     const fetchData = async () => {
         setLoading(true);
         setApiError(null);
+        setHistoryError(null);
         try {
             const healthResp = await axios.get(`${API_BASE_URL}/api/health`);
             setHealth({ db_configured: !!healthResp.data?.db_configured, env: healthResp.data?.env });
             const [coordResp, boardResp] = await Promise.all([
-                axios.get(`${API_BASE_URL}/api/coordinators`),
-                axios.post(`${API_BASE_URL}/api/boards/history`, { password })
+                axios.get(API_BASE_URL + '/api/coordinators'),
+                axios.post(API_BASE_URL + '/api/boards/history', { password }).catch(async () => {
+                    setHistoryError('Annual archives are temporarily unavailable. Active boards remain available.');
+                    return axios.post(API_BASE_URL + '/api/boards/active', { password });
+                })
             ]);
             setCoordinators(coordResp.data);
             setBoards(boardResp.data);
+            setBoardsLoaded(true);
             await autoGenerateNextMonthIfDue(coordResp.data, boardResp.data);
         } catch (err) {
             const message = (err as { message?: string })?.message || 'Network error';
@@ -615,6 +622,12 @@ const AdminDashboard: React.FC = () => {
     };
 
     if (loading) return <div className="p-20 text-center text-ifa-gold">Loading Admin Tools...</div>;
+    if (!boardsLoaded) return (
+        <div className="p-8 text-center text-red-400" role="alert">
+            {apiError || 'Coordination data is temporarily unavailable.'}
+            <button className="ml-4 bg-ifa-card rounded-lg px-4 py-2" onClick={fetchData}>Retry</button>
+        </div>
+    );
 
     return (
         <div className="space-y-8 pb-20">
@@ -651,7 +664,12 @@ const AdminDashboard: React.FC = () => {
             {activeTab === 'archive' ? (
                 <div className="space-y-4">
                     {apiError && <p role="alert" className="text-red-400">{apiError}</p>}
-                    <YearArchive boards={boards} coordinators={coordinators} today={today} />
+                    {historyError ? (
+                        <div className="bg-ifa-card p-6 rounded-2xl text-amber-400" role="alert">
+                            {historyError}
+                            <button className="ml-4 px-3 py-2 border rounded-lg" onClick={fetchData}>Retry</button>
+                        </div>
+                    ) : <YearArchive boards={boards} coordinators={coordinators} today={today} />}
                 </div>
             ) : activeTab === 'boards' ? (
                 <div className="space-y-6">

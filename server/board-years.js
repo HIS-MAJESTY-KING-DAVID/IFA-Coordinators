@@ -73,14 +73,25 @@ function assembleBoards(boards, assignments, coords, logs, today, publicOnly) {
         month, assignments: [...rows.values()].map(v => v.assignment).sort((a,b) => a.date.localeCompare(b.date))
     }));
 }
-async function readBoards(sb, { publicOnly = false, now = new Date() } = {}) {
+async function readLeadSnapshots(sb) {
+    try {
+        return await allRows(() => sb.from('lead_logs').select('date,type,coordinator_id,coordinator_name').order('date').order('type'));
+    } catch (error) {
+        // Deployed legacy databases may not have this optional table yet.
+        // The boards and assignments are the source of truth, not the snapshots.
+        if (error?.code === 'PGRST205' || error?.code === '42P01') return [];
+        throw error;
+    }
+}
+async function readBoards(sb, { publicOnly = false, activeOnly = false, now = new Date() } = {}) {
     const today = churchDate(now);
     const [boards, assignments, coords, logs] = await Promise.all([
         allRows(() => sb.from('boards').select('id,month_start').order('month_start')),
         allRows(() => sb.from('assignments').select('id,board_id,date,type,coordinator_id,is_joined,is_youth_sunday').order('date').order('id')),
         allRows(() => sb.from('coordinators').select('id,name').order('id')),
-        publicOnly ? [] : allRows(() => sb.from('lead_logs').select('date,type,coordinator_id,coordinator_name').order('date').order('type'))
+        publicOnly || activeOnly ? [] : readLeadSnapshots(sb)
     ]);
-    return assembleBoards(boards, assignments, coords, logs, today, publicOnly);
+    const result = assembleBoards(boards, assignments, coords, logs, today, publicOnly);
+    return activeOnly ? result.filter(b => b.month.slice(0, 4) >= today.slice(0, 4)) : result;
 }
 module.exports = { churchDate, nextMonth, validateWritableBoards, readBoards, assembleBoards };

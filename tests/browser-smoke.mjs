@@ -18,11 +18,16 @@ const boards = [makeBoard(earlierMonth,'Earlier Fixture'),makeBoard(oldMonth,'Ar
 const dist = resolve('client/dist');
 const types = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml'};
 let writes = 0;
+let failHistory = false;
 const server = createServer(async(req,res)=>{
     const path = new URL(req.url,'http://localhost').pathname;
     if(path.startsWith('/api/')) {
+        if(path==='/api/boards/history' && failHistory) {
+            res.writeHead(503,{'Content-Type':'application/json'});
+            res.end(JSON.stringify({error:'fixture history unavailable'}));return;
+        }
         const result = path==='/api/health' ? {db_configured:true,env:'fixture'} :
-            path==='/api/coordinators' ? [coord] : path==='/api/boards/history' ? boards :
+            path==='/api/coordinators' ? [coord] : path==='/api/boards/history' ? boards : path==='/api/boards/active' ? boards.filter(b=>b.month.slice(0,4)>=String(year)) :
             path==='/api/boards' && req.method==='GET' ? boards : null;
         if(result===null) {writes++;res.writeHead(500);res.end();return;}
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));return;
@@ -69,6 +74,13 @@ try {
     assert.ok(!(await content()).includes('REGENERATE BOARD'));
     await evaluate('(()=>{let s=document.querySelector("select");s.value="'+(year-2)+'";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
     await until(async()=>(await content()).includes('Earlier Fixture'),'Earlier archive');
+    failHistory = true;
+    await cdp('Page.navigate',{url:url+'/admin'});
+    await until(async()=>(await content()).includes(year+' Coordination Analytics'),'Active boards with unavailable archive');
+    assert.ok((await content()).includes('0 completed coordination meetings'));
+    await evaluate('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="Archives").click()');
+    await until(async()=>(await content()).includes('Annual archives are temporarily unavailable'),'Archive failure notice');
+    assert.ok(!(await content()).includes('No previous-year boards have been recorded'));
     assert.equal(writes,0);
     console.log('PASS: built app public route, admin current-year zero, archive selector and read-only annual breakdown (no writes).');
 } finally {
