@@ -6,11 +6,15 @@ import { toJpeg } from 'html-to-image';
 import html2canvas from 'html2canvas';
 import { API_BASE_URL } from '../utils/config';
 import ThemeToggle from './ThemeToggle';
+import { churchDate, useChurchDate, selectPublicBoards } from '../utils/calendar';
 
  
 
 const PublicBoard: React.FC = () => {
-    const [boards, setBoards] = useState<MonthlyBoard[]>([]);
+    const [loadedBoards, setBoards] = useState<MonthlyBoard[]>([]);
+    const today = useChurchDate();
+    const currentMonth = today.slice(0, 7);
+    const boards = selectPublicBoards(loadedBoards, today);
     const [loading, setLoading] = useState(true);
     const [isSharing, setIsSharing] = useState(false);
     const [apiError, setApiError] = useState<string | null>(null);
@@ -71,7 +75,7 @@ const PublicBoard: React.FC = () => {
 
     useEffect(() => {
         fetchBoards();
-    }, []);
+    }, [currentMonth]);
 
     const fetchBoards = async () => {
         try {
@@ -79,18 +83,7 @@ const PublicBoard: React.FC = () => {
             const healthResp = await axios.get(`${API_BASE_URL}/api/health`);
             setHealth({ db_configured: !!healthResp.data?.db_configured, env: healthResp.data?.env });
             const resp = await axios.get(`${API_BASE_URL}/api/boards`);
-            if (resp.data && Array.isArray(resp.data) && resp.data.length > 0) {
-                const now = new Date();
-                const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-                const currentIdx = resp.data.findIndex((b: MonthlyBoard) => b.month === currentMonth);
-                if (currentIdx !== -1) {
-                    setBoards(resp.data.slice(currentIdx, currentIdx + 2));
-                } else {
-                    setBoards(resp.data.slice(0, 2));
-                }
-            } else {
-                setBoards([]);
-            }
+            setBoards(Array.isArray(resp.data) ? selectPublicBoards(resp.data, churchDate()) : []);
         } catch (err) {
             const message = (err as { message?: string })?.message || 'Network error';
             setApiError(`Failed to load boards: ${message}`);
@@ -104,10 +97,8 @@ const PublicBoard: React.FC = () => {
     const getCurrentWeekRangeForMonth = (monthStr: string) => {
         const [y, m] = monthStr.split('-').map(Number);
         const daysInMonth = new Date(y, m, 0).getDate();
-        const today = new Date();
-        const currentMonthStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-        if (monthStr !== currentMonthStr) return null;
-        const d = today.getDate();
+        if (monthStr !== currentMonth) return null;
+        const d = Number(today.slice(8));
         if (d <= 7) return { start: 1, end: 7 };
         if (d <= 14) return { start: 8, end: 14 };
         if (d <= 21) return { start: 15, end: 21 };
@@ -135,12 +126,11 @@ const PublicBoard: React.FC = () => {
     // Determine overall date range for title
     const startBoard = boards[0];
     const endBoard = boards[boards.length - 1];
-    const startMonthName = new Date(startBoard.month + '-01').toLocaleString('default', { month: 'long' });
-    const endMonthName = new Date(endBoard.month + '-01').toLocaleString('default', { month: 'long' });
-    const year = startBoard.month.split('-')[0];
-    const pageTitle = startMonthName === endMonthName
-        ? `${startMonthName} ${year}`
-        : `${startMonthName} - ${endMonthName} ${year}`;
+    const monthLabel = (month: string) => new Date(month + '-01T00:00:00Z')
+        .toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const pageTitle = startBoard.month === endBoard.month
+        ? monthLabel(startBoard.month)
+        : monthLabel(startBoard.month) + ' - ' + monthLabel(endBoard.month);
 
     // Group by month, then by week
     // We'll iterate through the boards to keep the month structure

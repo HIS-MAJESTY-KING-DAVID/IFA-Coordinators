@@ -1,6 +1,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const fs = require('fs');
 const path = require('path');
+const { churchDate, nextMonth } = require('../server/board-years');
 
 // ---------------------------------------------------------------------------
 // Env helpers (reuse pattern from keep_alive.js)
@@ -90,10 +91,8 @@ function generateMonth(coordinators, monthStr) {
 // ---------------------------------------------------------------------------
 async function main() {
   // Determine next month
-  const now = new Date();
-  const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  const nextStr = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
-  const monthStart = next.toISOString().slice(0, 10); // YYYY-MM-01
+  const nextStr = nextMonth(churchDate().slice(0, 7));
+  const monthStart = nextStr + '-01';
 
   console.log(`auto_generate: checking board for ${nextStr} (month_start=${monthStart})`);
 

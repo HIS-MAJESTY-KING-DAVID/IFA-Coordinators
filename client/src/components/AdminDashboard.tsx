@@ -14,12 +14,19 @@ import { generateSchedule } from '../utils/scheduler';
 import { API_BASE_URL } from '../utils/config';
 import ThemeToggle from './ThemeToggle';
 import ThemeSelect from './ThemeSelect';
+import { churchDate, useChurchDate, editableBoards, nextMonth } from '../utils/calendar';
+import AnnualAnalytics from './AnnualAnalytics';
+import YearArchive from './YearArchive';
 
 const AdminDashboard: React.FC = () => {
     const [coordinators, setCoordinators] = useState<Coordinator[]>([]);
     const [boards, setBoards] = useState<MonthlyBoard[]>([]);
-    const [activeTab, setActiveTab] = useState<'coordinators' | 'boards'>('boards');
+    const [activeTab, setActiveTab] = useState<'coordinators' | 'boards' | 'archive'>('boards');
     const [loading, setLoading] = useState(true);
+    const today = useChurchDate();
+    const currentYear = today.slice(0, 4);
+    const currentMonth = today.slice(0, 7);
+    const activeBoards = editableBoards(boards, today);
     const [newName, setNewName] = useState('');
     const password = 'KDave237'; // Hardcoded for this local tool as per requirements
     const [search, setSearch] = useState('');
@@ -49,7 +56,7 @@ const AdminDashboard: React.FC = () => {
             setHealth({ db_configured: !!healthResp.data?.db_configured, env: healthResp.data?.env });
             const [coordResp, boardResp] = await Promise.all([
                 axios.get(`${API_BASE_URL}/api/coordinators`),
-                axios.get(`${API_BASE_URL}/api/boards`)
+                axios.post(`${API_BASE_URL}/api/boards/history`, { password })
             ]);
             setCoordinators(coordResp.data);
             setBoards(boardResp.data);
@@ -79,15 +86,19 @@ const AdminDashboard: React.FC = () => {
 
     const saveBoards = async (list: MonthlyBoard[]) => {
         const prev = boards;
-        setBoards(list);
+        const writable = editableBoards(list, churchDate());
+        const merged = new Map(boards.map(b => [b.month, b]));
+        for (const b of writable) merged.set(b.month, b);
+        setBoards([...merged.values()]);
         try {
             await axios.post(`${API_BASE_URL}/api/boards`, {
                 password,
-                boards: list
+                boards: writable
             });
         } catch (err) {
             console.error('Save failed', err);
             setBoards(prev);
+            setApiError('Failed to save boards. Refresh before retrying.');
         }
     };
 
@@ -132,8 +143,8 @@ const AdminDashboard: React.FC = () => {
         );
         saveCoordinators(updatedCoords);
 
-        // PROPAGATION: Update Name in all board assignments across all months
-        const updatedBoards = JSON.parse(JSON.stringify(boards)) as MonthlyBoard[];
+        // Preserve archived-year assignments and update active boards only.
+        const updatedBoards = JSON.parse(JSON.stringify(activeBoards)) as MonthlyBoard[];
         updatedBoards.forEach(month => {
             month.assignments.forEach(asss => {
                 if (asss.coordinatorId === id) {
@@ -156,8 +167,7 @@ const AdminDashboard: React.FC = () => {
         if (!window.confirm('This will wipe the current 6-month plan and create a new one based on current stars. Proceed?')) return;
 
         // Start from current month
-        const now = new Date();
-        const startMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const startMonth = churchDate().slice(0, 7);
 
         const { boards: newBoards, updatedCoordinators } = generateSchedule(coordinators, startMonth, 6);
 
@@ -178,7 +188,7 @@ const AdminDashboard: React.FC = () => {
     };
 
     const handleGenerateMonth = async (monthStr: string) => {
-        if (!monthStr) return;
+        if (!monthStr || monthStr < churchDate().slice(0, 7)) return;
         const { boards: one, updatedCoordinators } = generateSchedule(coordinators, monthStr, 1);
         await upsertBoards(one);
         await saveCoordinators(updatedCoordinators);
@@ -187,7 +197,7 @@ const AdminDashboard: React.FC = () => {
 
     const handleRegenerateMonth = async (monthStr: string) => {
         if (!monthStr) return;
-        const nowMonth = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+        const nowMonth = churchDate().slice(0, 7);
         const isPastMonth = new Date(monthStr + '-01').getTime() < new Date(nowMonth + '-01').getTime();
         if (isPastMonth) {
             alert('Cannot modify historical months.');
@@ -212,7 +222,7 @@ const AdminDashboard: React.FC = () => {
         let currentCoors = JSON.parse(JSON.stringify(coordinators)) as Coordinator[];
         const updatedBoardsLocal: MonthlyBoard[] = JSON.parse(JSON.stringify(boards)) as MonthlyBoard[];
         for (const mStr of months) {
-            const nowMonth = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+            const nowMonth = churchDate().slice(0, 7);
             const isPastMonth = new Date(mStr + '-01').getTime() < new Date(nowMonth + '-01').getTime();
             if (isPastMonth) {
                 continue;
@@ -233,12 +243,11 @@ const AdminDashboard: React.FC = () => {
 
     const autoGenerateNextMonthIfDue = async (coords: Coordinator[], existingBoards: MonthlyBoard[]) => {
         if (autoDone) return;
-        const now = new Date();
-        const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-        const isSecondLast = now.getDate() === (daysInMonth - 1);
-        if (!isSecondLast) return;
-        const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-        const nextStr = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+        const date = churchDate();
+        const [y, m, day] = date.split('-').map(Number);
+        const daysInMonth = new Date(y, m, 0).getDate();
+        if (day !== daysInMonth - 1) return;
+        const nextStr = nextMonth(date.slice(0, 7));
         const exists = existingBoards.some(b => b.month === nextStr && (b.assignments?.length || 0) > 0);
         if (exists) return;
         const { boards: one, updatedCoordinators } = generateSchedule(coords, nextStr, 1);
@@ -627,6 +636,10 @@ const AdminDashboard: React.FC = () => {
                         Boards
                     </button>
                     <button
+                        onClick={() => setActiveTab('archive')}
+                        className={'px-6 py-2 rounded-lg font-bold transition-all ' + (activeTab === 'archive' ? 'bg-ifa-gold text-ifa-dark' : 'text-gray-400 hover:text-white')}
+                    >Archives</button>
+                    <button
                         onClick={() => setActiveTab('coordinators')}
                         className={`px-6 py-2 rounded-lg font-bold transition-all ${activeTab === 'coordinators' ? 'bg-ifa-gold text-ifa-dark shadow-lg shadow-ifa-gold/20' : 'text-gray-400 hover:text-white'}`}
                     >
@@ -635,7 +648,12 @@ const AdminDashboard: React.FC = () => {
                 </div>
             </div>
 
-            {activeTab === 'boards' ? (
+            {activeTab === 'archive' ? (
+                <div className="space-y-4">
+                    {apiError && <p role="alert" className="text-red-400">{apiError}</p>}
+                    <YearArchive boards={boards} coordinators={coordinators} today={today} />
+                </div>
+            ) : activeTab === 'boards' ? (
                 <div className="space-y-6">
                     {dupChecking && (
                         <div className="flex items-center gap-3 bg-ifa-dark/50 border border-ifa-gold/30 text-ifa-gold px-4 py-2 rounded-xl">
@@ -723,7 +741,7 @@ const AdminDashboard: React.FC = () => {
                             aria-label="Filter by month"
                         >
                             <option value="">All Months</option>
-                            {boards.map(b => (
+                            {activeBoards.map(b => (
                                 <option key={b.month} value={b.month}>{b.month}</option>
                             ))}
                         </select>
@@ -742,7 +760,7 @@ const AdminDashboard: React.FC = () => {
                                 checked={showPast}
                                 onChange={(e) => setShowPast(e.target.checked)}
                             />
-                            Show Past Months
+                            Show Past Months (Current Year)
                         </label>
                     </div>
 
@@ -778,6 +796,7 @@ const AdminDashboard: React.FC = () => {
                         <div className="flex items-center gap-3">
                             <input
                                 type="month"
+                                min={currentMonth}
                                 value={newMonth}
                                 onChange={(e) => setNewMonth(e.target.value)}
                                 className="bg-ifa-dark border border-gray-700 rounded-xl px-4 py-2 text-sm focus:ring-2 focus:ring-ifa-gold outline-none"
@@ -801,14 +820,9 @@ const AdminDashboard: React.FC = () => {
                     </div>
 
                     <div className="grid grid-cols-1 gap-10">
-                        {boards
-                            .filter(b => (filterMonth ? b.month === filterMonth : true))
-                            .filter(b => {
-                                if (showPast) return true;
-                                const now = new Date();
-                                const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-                                return b.month >= currentMonth;
-                            })
+                        {activeBoards
+                            .filter(b => (!filterMonth || filterMonth.slice(0, 4) < currentYear || b.month === filterMonth))
+                            .filter(b => showPast || b.month >= currentMonth)
                             .sort((a, b) => new Date(a.month + '-01').getTime() - new Date(b.month + '-01').getTime())
                             .map((board, bIdx) => {
                                 const [y, m] = board.month.split('-');
@@ -921,73 +935,7 @@ const AdminDashboard: React.FC = () => {
                             })}
                     </div>
 
-                    <div className="bg-ifa-card border border-gray-800 rounded-3xl p-8 shadow-xl">
-                        <h3 className="text-xl font-bold text-ifa-gold mb-4">Past Analytics (Completed Meetings)</h3>
-                        <div className="space-y-4">
-                            {coordinators
-                                .map(c => {
-                                    const pastAssignments = boards.flatMap(b => b.assignments)
-                                        .filter(a => a.coordinatorId === c.id)
-                                        .filter(a => {
-                                            const meetingDate = new Date(a.date);
-                                            const today = new Date();
-                                            today.setHours(0, 0, 0, 0);
-                                            return meetingDate < today;
-                                        })
-                                        .sort((x, y) => new Date(y.date).getTime() - new Date(x.date).getTime());
-                                    
-                                    return {
-                                        id: c.id,
-                                        name: c.name,
-                                        count: pastAssignments.length,
-                                        meetings: pastAssignments
-                                    };
-                                })
-                                .filter(x => x.count > 0)
-                                .sort((a, b) => b.count - a.count)
-                                .slice(0, 10) // Top 10
-                                .map((row, idx) => {
-                                    const max = Math.max(1, ...coordinators.map(c => {
-                                        return boards.flatMap(b => b.assignments)
-                                            .filter(a => a.coordinatorId === c.id)
-                                            .filter(a => new Date(a.date) < new Date())
-                                            .length;
-                                    }));
-                                    const pct = Math.round((row.count / max) * 100);
-                                    
-                                    return (
-                                        <div key={idx} className="bg-ifa-dark/30 p-4 rounded-2xl border border-gray-800/50">
-                                            <div className="flex items-center justify-between mb-2">
-                                                <div className="font-bold text-white text-lg">{row.name}</div>
-                                                <div className="text-ifa-gold font-black text-xl">{row.count} <span className="text-xs text-gray-500 font-normal uppercase">meetings</span></div>
-                                            </div>
-                                            
-                                            <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden mb-3">
-                                                <div
-                                                    className="h-full bg-gradient-to-r from-ifa-purple via-ifa-blue to-ifa-gold rounded-full"
-                                                    style={{ width: `${pct}%` }}
-                                                />
-                                            </div>
-
-                                            <div className="flex flex-wrap gap-2">
-                                                {row.meetings.slice(0, 5).map((m, mi) => (
-                                                    <span key={mi} className={`text-[10px] font-bold px-2 py-1 rounded border ${
-                                                        m.type === 'Friday' 
-                                                            ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' 
-                                                            : 'bg-amber-500/10 text-amber-500 border-amber-500/20'
-                                                    }`}>
-                                                        {new Date(m.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                                                    </span>
-                                                ))}
-                                                {row.meetings.length > 5 && (
-                                                    <span className="text-[10px] text-gray-500 py-1">+ {row.meetings.length - 5} more</span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                        </div>
-                    </div>
+                    <AnnualAnalytics boards={boards} coordinators={coordinators} year={currentYear} today={today} />
                 </div>
             ) : (
                 <div className="space-y-6">

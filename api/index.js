@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
+const { readBoards, validateWritableBoards } = require('../server/board-years');
 
 const app = express();
 app.use(cors());
@@ -25,31 +26,6 @@ const getData = async (key) => {
     if (key === 'coordinators') {
         const { data } = await sb.from('coordinators').select('id,name,stars,available,phone').order('name');
         return Array.isArray(data) ? data : [];
-    }
-    if (key === 'boards') {
-        const { data: boardsData } = await sb.from('boards').select('id,month_start').order('month_start');
-        const { data: assigns } = await sb.from('assignments').select('board_id,date,type,coordinator_id,is_joined,is_youth_sunday').order('date');
-        const { data: coords } = await sb.from('coordinators').select('id,name');
-        const nameById = new Map((coords || []).map(c => [String(c.id), String(c.name)]));
-        const byBoard = new Map();
-        (assigns || []).forEach(a => {
-            const list = byBoard.get(a.board_id) || [];
-            list.push({
-                date: a.date,
-                coordinatorId: String(a.coordinator_id || ''),
-                coordinatorName: nameById.get(String(a.coordinator_id || '')) || '',
-                type: a.type,
-                joined: !!a.is_joined,
-                youthSunday: !!a.is_youth_sunday
-            });
-            byBoard.set(a.board_id, list);
-        });
-        const result = (boardsData || []).map(b => {
-            const d = new Date(b.month_start);
-            const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-            return { month, assignments: byBoard.get(b.id) || [] };
-        });
-        return result;
     }
     return [];
 };
@@ -114,10 +90,27 @@ app.post('/api/coordinators', async (req, res) => {
 
 app.get('/api/boards', async (req, res) => {
     try {
-        const data = await getData('boards');
+        if (!useSupabase) throw new Error('Database not configured');
+        const data = await readBoards(await getSupabase(), { publicOnly: true });
         res.json(data);
     } catch {
         res.status(503).json({ error: 'Database not configured' });
+    }
+});
+
+app.post('/api/boards/history', async (req, res) => {
+    const { password } = req.body;
+    const hash = process.env.ADMIN_PASSWORD_HASH;
+    const defaultPw = process.env.DEFAULT_ADMIN_PASSWORD || 'KDave237';
+    const authorized = hash ? (password && bcrypt.compareSync(password, hash)) : (password === defaultPw);
+    if (!authorized) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    try {
+        if (!useSupabase) throw new Error('Database not configured');
+        res.json(await readBoards(await getSupabase()));
+    } catch (err) {
+        res.status(503).json({ error: 'Failed to read board history' });
     }
 });
 
@@ -129,6 +122,8 @@ app.post('/api/boards', async (req, res) => {
     if (!authorized) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
+    const invalid = validateWritableBoards(boards);
+    if (invalid) return res.status(invalid.status).json({ error: invalid.error });
     if (useSupabase) {
         try {
             const sb = await getSupabase();
@@ -136,8 +131,7 @@ app.post('/api/boards', async (req, res) => {
             const { data: coordsAll } = await sb.from('coordinators').select('id,name');
             const nameById = new Map((coordsAll || []).map(c => [String(c.id), String(c.name)]));
             for (const b of list) {
-                const [y, m] = String(b.month).split('-').map(n => parseInt(n, 10));
-                const monthStart = new Date(y, m - 1, 1).toISOString().slice(0, 10);
+                const monthStart = b.month + '-01';
                 await sb.from('boards').upsert({ month_start: monthStart }, { onConflict: 'month_start' });
                 const { data: boardRow } = await sb.from('boards').select('id').eq('month_start', monthStart).limit(1).maybeSingle();
                 if (!boardRow || !boardRow.id) continue;

@@ -73,3 +73,21 @@ npm run dev
 ### Lead Records
 - Stored in `public.lead_logs` with unique `(date, type)` per meeting.
 - Automatically updated whenever boards are saved (manual, toggle, or generation).
+
+### Annual coordination archives
+
+The year is determined by Africa/Douala (UTC+1). On January 1 the current
+year's completed-meeting counters start at zero; past boards remain in the
+admin **Archives** tab, grouped by year and read-only. Existing dates are the
+archive keys, so no database migration, yearly maintenance job, data copy, or
+deletion is required. Future months can still be prepared before January.
+Joined services, youth Sundays, and unassigned or not-yet-completed meetings
+do not increment coordinator counts. Star credits are unchanged by rollover.
+Historical names use existing lead-log snapshots when available, otherwise the
+current roster name. The public board only shows the current and next month.
+
+Run rollover tests from the repository root:
+
+    node --experimental-strip-types --test tests/annual-archives.test.mjs
+
+The API test uses a loopback-only fake database; it does not contact Supabase.
